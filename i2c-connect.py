@@ -1,13 +1,29 @@
 from smbus2 import SMBus
+import time
 
-Arduino_address = 0x08
-BUS = 1
+ARDUINO_ADDR = 0x08
+BUS_NUM = 1
 
-message = "Hi arduino"
+def move_servo(servo_id: int, angle: int) -> None:
+    if not 0 <= servo_id <= 255:
+        raise ValueError("servo_id must be 0-255")
+    if not 0 <= angle <= 180:
+        raise ValueError("angle must be 0-180")
 
-i2c_data = [ord(c) for c in message]
+    with SMBus(BUS_NUM) as bus:
+        bus.write_i2c_block_data(ARDUINO_ADDR, servo_id, [angle])
 
-with SMBus(BUS) as bus:
-    bus.write_i2c_block_data(Arduino_address, 0, i2c_data)
+if __name__ == "__main__":
+    move_servo(0, 0)
+    time.sleep(1)
 
-print("Sent:", message)
+    move_servo(0, 90)
+    time.sleep(1)
+
+    move_servo(0, 180)
+    time.sleep(1)
+
+    move_servo(1, 45)
+    time.sleep(1)
+
+    move_servo(1, 135)
