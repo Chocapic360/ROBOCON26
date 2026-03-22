@@ -12,7 +12,7 @@ volatile uint8_t lastCommand = 0;
 #define ML_Ctrl 4     //define the direction control pin of B motor
 #define ML_PWM 5   //define the PWM control pin of B motor
 #define MR_Ctrl 2    //define the direction control pin of A motor
-#define MR_PWM 6
+#define MR_PWM 6   //define the PWM control pin of A motor
 
 
 // response buffer
@@ -27,6 +27,8 @@ void setup() {
 
     Wire.begin(I2C_ADDR);
     Wire.onReceive(receiveEvent);
+
+    Serial.begin(9600);
 }
 
 void receiveEvent(int numBytes) {
