@@ -19,15 +19,29 @@ volatile uint8_t lastCommand = 0;
 uint8_t responseBuffer[16];
 uint8_t responseLength = 0;
 
+// ultrasonic sensor pins
+int trigPin = 12; // Trigger 
+int echoPin = 13; // Echo
+volatile uint16_t cachedDistanceCM = 0;
+unsigned long lastUltrasonicRead = 0;
+
 void setup() {
+    // i2c setup
+    Wire.begin(I2C_ADDR);
+    Wire.onReceive(receiveEvent);
+    Wire.onRequest(requestEvent);
+
+    // motor pins
     pinMode(ML_Ctrl, OUTPUT);
     pinMode(ML_PWM, OUTPUT);
     pinMode(MR_Ctrl, OUTPUT);
     pinMode(MR_PWM, OUTPUT);
 
-    Wire.begin(I2C_ADDR);
-    Wire.onReceive(receiveEvent);
+    // ultrasonic pins
+    pinMode(trigPin, OUTPUT);
+    pinMode(echoPin, INPUT);
 
+    // serial setup for debugging
     Serial.begin(9600);
 }
 
@@ -48,6 +62,10 @@ void receiveEvent(int numBytes) {
           }
           break;
         }
+      case 0x03: { // ultrasonic
+          prepareUltrasonicResponse();
+          break;
+      }
 
       case 0x06: { // stop
           stopMotors();
@@ -56,6 +74,7 @@ void receiveEvent(int numBytes) {
     }
 }
 
+// Motor helper functions
 void stopMotors() {
     analogWrite(ML_PWM, 0);
     analogWrite(MR_PWM, 0);
@@ -81,9 +100,40 @@ void setMotor(bool isLeft, uint8_t dir, uint8_t speed) {
     analogWrite(pwmPin, speed);
 }
 
+// Ultrasonic helper functions
+uint16_t readUltrasonicCM() {
+    digitalWrite(trigPin, LOW);
+    delayMicroseconds(2);
+
+    digitalWrite(trigPin, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(trigPin, LOW);
+
+    unsigned long duration = pulseIn(echoPin, HIGH, 30000); // timeout ~30 ms
+
+    if (duration == 0) {
+        return 999;  // no echo / out of range
+    }
+
+    uint16_t cm = (duration / 2) / 29.1;
+    return cm;
+}
+void updateUltrasonic() {
+    cachedDistanceCM = readUltrasonicCM();
+}
+void prepareUltrasonicResponse() {
+    responseBuffer[0] = highByte(cachedDistanceCM);
+    responseBuffer[1] = lowByte(cachedDistanceCM);
+    responseLength = 2;
+}
+
 void requestEvent() {
   Wire.write(responseBuffer, responseLength);
 }
 
 void loop() {
+  if (millis() - lastUltrasonicRead >= 50) {   // 20 Hz
+    lastUltrasonicRead = millis();
+    updateUltrasonic();
+  }
 }
