@@ -12,7 +12,7 @@ volatile uint8_t lastCommand = 0;
 #define ML_Ctrl 4     //define the direction control pin of B motor
 #define ML_PWM 5   //define the PWM control pin of B motor
 #define MR_Ctrl 2    //define the direction control pin of A motor
-#define MR_PWM 6;
+#define MR_PWM 6
 
 
 // response buffer
@@ -52,6 +52,31 @@ void receiveEvent(int numBytes) {
           break;
       }
     }
+}
+
+void stopMotors() {
+    analogWrite(ML_PWM, 0);
+    analogWrite(MR_PWM, 0);
+}
+
+void setMotors(uint8_t ldir, uint8_t lspeed, uint8_t rdir, uint8_t rspeed) {
+    setMotor(true, ldir, lspeed);   // left motor
+    setMotor(false, rdir, rspeed);  // right motor
+}
+
+void setMotor(bool isLeft, uint8_t dir, uint8_t speed) {
+    int ctrlPin, pwmPin;
+
+    if (isLeft) {
+        ctrlPin = ML_Ctrl;
+        pwmPin = ML_PWM;
+    } else {
+        ctrlPin = MR_Ctrl;
+        pwmPin = MR_PWM;
+    }
+
+    digitalWrite(ctrlPin, dir ? HIGH : LOW);
+    analogWrite(pwmPin, speed);
 }
 
 void requestEvent() {
