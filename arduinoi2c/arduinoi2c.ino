@@ -1,53 +1,61 @@
 #include <Wire.h>
 #include <Servo.h>
 
-#define SLAVE_ADDRESS 0x08
+#define I2C_ADDR 0x08
 
 Servo servo0;
 Servo servo1;
 
-void receiveEvent(int howMany) {
-  if (howMany < 2) {
-    while (Wire.available()) {
-      Wire.read();  // clear bad/incomplete data
-    }
-    return;
-  }
+volatile uint8_t lastCommand = 0;
 
-  int servoId = Wire.read();
-  int angle = Wire.read();
+// motor pins
+#define ML_Ctrl 4     //define the direction control pin of B motor
+#define ML_PWM 5   //define the PWM control pin of B motor
+#define MR_Ctrl 2    //define the direction control pin of A motor
+#define MR_PWM 6;
 
-  angle = constrain(angle, 0, 180);
 
-  if (servoId == 0) {
-    servo0.write(angle);
-    Serial.print("Servo 0 -> ");
-    Serial.println(angle);
-  } 
-  else if (servoId == 1) {
-    servo1.write(angle);
-    Serial.print("Servo 1 -> ");
-    Serial.println(angle);
-  }
-
-  while (Wire.available()) {
-    Wire.read();  // clear extra bytes if any
-  }
-}
+// response buffer
+uint8_t responseBuffer[16];
+uint8_t responseLength = 0;
 
 void setup() {
-  Serial.begin(9600);
+    pinMode(ML_Ctrl, OUTPUT);
+    pinMode(ML_PWM, OUTPUT);
+    pinMode(MR_Ctrl, OUTPUT);
+    pinMode(MR_PWM, OUTPUT);
 
-  servo0.attach(9);
-  servo1.attach(10);
+    Wire.begin(I2C_ADDR);
+    Wire.onReceive(receiveEvent);
+}
 
-  servo0.write(90);
-  servo1.write(90);
+void receiveEvent(int numBytes) {
+  if (numBytes < 1) return;
 
-  Wire.begin(SLAVE_ADDRESS);
-  Wire.onReceive(receiveEvent);
+  uint8_t cmd = Wire.read();
 
-  Serial.println("Arduino ready");
+  switch (cmd) {
+      case 0x02: { // motor command
+          if (Wire.available() >= 4) {
+              uint8_t ldir = Wire.read();
+              uint8_t lspeed = Wire.read();
+              uint8_t rdir = Wire.read();
+              uint8_t rspeed = Wire.read();
+
+              setMotors(ldir, lspeed, rdir, rspeed);
+          }
+          break;
+        }
+
+      case 0x06: { // stop
+          stopMotors();
+          break;
+      }
+    }
+}
+
+void requestEvent() {
+  Wire.write(responseBuffer, responseLength);
 }
 
 void loop() {
