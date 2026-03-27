@@ -8,7 +8,7 @@ from mazebot_bridge.robot_i2c import RobotI2C
 
 
 class BridgeNode(Node):
-    def __init__(self):
+    def __init__(self, robot=None):
         super().__init__('mazebot_bridge')
 
         self.declare_parameter('max_pwm', 255)
@@ -17,7 +17,7 @@ class BridgeNode(Node):
         self.max_pwm = int(self.get_parameter('max_pwm').value)
         publish_hz = float(self.get_parameter('publish_hz').value)
 
-        self.robot = RobotI2C()
+        self.robot = robot if robot is not None else RobotI2C()
 
         self.ultrasonic_pub = self.create_publisher(Int32, 'ultrasonic_cm', 10)
 
