@@ -12,6 +12,8 @@ class RobotI2C:
     CMD_LED = 0x05
     CMD_STOP = 0x06
 
+    ULTRASONIC_SERVO_ID = 0
+
     def __init__(self, bus_num=BUS_NUM, addr=ARDUINO_ADDR):
         self.bus_num = bus_num
         self.addr = addr
@@ -23,6 +25,19 @@ class RobotI2C:
     def set_servo(self, servo_id, angle):
         angle = max(0, min(180, angle))
         self.bus.write_i2c_block_data(self.addr, self.CMD_SERVO, [servo_id, angle])
+        time.sleep(0.05)  # give Arduino time to move servo
+
+    def set_ultrasonic_angle(self, angle):
+        self.set_servo(self.ULTRASONIC_SERVO_ID, angle)
+
+    def center_ultrasonic(self):
+        self.set_ultrasonic_angle(90)
+
+    def look_left(self):
+        self.set_ultrasonic_angle(150)
+
+    def look_right(self):
+        self.set_ultrasonic_angle(30)
 
     def set_motors(self, left_speed, right_speed):
         def encode(speed):

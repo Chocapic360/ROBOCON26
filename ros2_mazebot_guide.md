@@ -15,7 +15,7 @@ docker build -t ros2_robot .
 ## 2. Start Container
 
 ``` bash
-docker run -it \
+sudo docker run -it \
   --network=host \
   --privileged \
   -v $(pwd):/ros2_ws \

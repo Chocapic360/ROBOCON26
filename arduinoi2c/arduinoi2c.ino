@@ -19,6 +19,12 @@ volatile uint8_t lastCommand = 0;
 uint8_t responseBuffer[16];
 uint8_t responseLength = 0;
 
+// servo pins
+#define ULTRASONIC_SERVO_PIN 9
+
+Servo ultrasonicServo;
+uint8_t ultrasonicServoAngle = 90;
+
 // ultrasonic sensor pins
 int trigPin = 12; // Trigger 
 int echoPin = 13; // Echo
@@ -41,6 +47,10 @@ void setup() {
     pinMode(trigPin, OUTPUT);
     pinMode(echoPin, INPUT);
 
+    //servo setup
+    ultrasonicServo.attach(ULTRASONIC_SERVO_PIN);
+    ultrasonicServo.write(ultrasonicServoAngle);
+
     // serial setup for debugging
     Serial.begin(9600);
 }
@@ -51,6 +61,23 @@ void receiveEvent(int numBytes) {
   uint8_t cmd = Wire.read();
 
   switch (cmd) {
+      case 0x01: { // servo command
+          if (Wire.available() >= 2) {
+              uint8_t servoId = Wire.read();
+              uint8_t angle = Wire.read();
+
+              if (servoId == 0) {
+                  angle = constrain(angle, 0, 180);
+                  ultrasonicServoAngle = angle;
+                  ultrasonicServo.write(angle);
+
+                  Serial.print("Ultrasonic servo angle: ");
+                  Serial.println(angle);
+              }
+          }
+          break;
+      }
+
       case 0x02: { // motor command
           if (Wire.available() >= 4) {
               uint8_t ldir = Wire.read();
