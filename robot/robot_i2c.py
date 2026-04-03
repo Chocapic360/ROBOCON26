@@ -34,10 +34,10 @@ class RobotI2C:
         self.set_ultrasonic_angle(90)
 
     def look_left(self):
-        self.set_ultrasonic_angle(150)
+        self.set_ultrasonic_angle(180)
 
     def look_right(self):
-        self.set_ultrasonic_angle(30)
+        self.set_ultrasonic_angle(0)
 
     def set_motors(self, left_speed, right_speed):
         def encode(speed):
