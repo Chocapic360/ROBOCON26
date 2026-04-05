@@ -1,5 +1,6 @@
 #include <Wire.h>
 #include <Servo.h>
+#include <avr/interrupt.h>
 
 #define I2C_ADDR 0x08
 
@@ -21,15 +22,74 @@ uint8_t responseLength = 0;
 
 // servo pins
 #define ULTRASONIC_SERVO_PIN 9
-
 Servo ultrasonicServo;
 uint8_t ultrasonicServoAngle = 90;
 
-// ultrasonic sensor pins
-int trigPin = 12; // Trigger 
-int echoPin = 13; // Echo
-volatile uint16_t cachedDistanceCM = 0;
+// ultrasonic pins
+#define TRIG_PIN   12
+#define ECHO0_PIN  13   // original sensor
+#define ECHO1_PIN   3   // extra sensor
+#define ECHO2_PIN  A1   // extra sensor
+
+volatile uint32_t echoRiseMicros[3]  = {0, 0, 0};
+volatile uint32_t echoPulseMicros[3] = {0, 0, 0};
+volatile bool echoSeenHigh[3]        = {false, false, false};
+volatile bool echoDone[3]            = {false, false, false};
+
+uint16_t cachedDistanceCM[3] = {999, 999, 999};
+
 unsigned long lastUltrasonicRead = 0;
+
+// for pin-change interrupt tracking
+volatile uint8_t lastPortBState = 0; // D8..D13
+volatile uint8_t lastPortCState = 0; // A0..A5
+
+// ---------- Interrupt helpers ----------
+void handleEchoChange(uint8_t sensorIndex, bool pinStateHigh) {
+    uint32_t now = micros();
+
+    if (pinStateHigh) {
+        echoRiseMicros[sensorIndex] = now;
+        echoSeenHigh[sensorIndex] = true;
+    } else {
+        if (echoSeenHigh[sensorIndex] && !echoDone[sensorIndex]) {
+            echoPulseMicros[sensorIndex] = now - echoRiseMicros[sensorIndex];
+            echoDone[sensorIndex] = true;
+        }
+    }
+}
+
+// D3 uses external interrupt
+void echo1ISR() {
+    handleEchoChange(1, digitalRead(ECHO1_PIN));
+}
+
+// D13 = PB5 = PCINT5
+ISR(PCINT0_vect) {
+    uint8_t current = PINB;
+    bool prevState = lastPortBState & _BV(PB5);
+    bool currState = current & _BV(PB5);
+
+    if (prevState != currState) {
+        handleEchoChange(0, currState);
+    }
+
+    lastPortBState = current;
+}
+
+// A1 = PC1 = PCINT9
+ISR(PCINT1_vect) {
+    uint8_t current = PINC;
+    bool prevState = lastPortCState & _BV(PC1);
+    bool currState = current & _BV(PC1);
+
+    if (prevState != currState) {
+        handleEchoChange(2, currState);
+    }
+
+    lastPortCState = current;
+}
+
 
 void setup() {
     // i2c setup
@@ -44,8 +104,12 @@ void setup() {
     pinMode(MR_PWM, OUTPUT);
 
     // ultrasonic pins
-    pinMode(trigPin, OUTPUT);
-    pinMode(echoPin, INPUT);
+    pinMode(TRIG_PIN, OUTPUT);
+    digitalWrite(TRIG_PIN, LOW);
+
+    pinMode(ECHO0_PIN, INPUT);
+    pinMode(ECHO1_PIN, INPUT);
+    pinMode(ECHO2_PIN, INPUT);
 
     //servo setup
     ultrasonicServo.attach(ULTRASONIC_SERVO_PIN);
@@ -53,6 +117,19 @@ void setup() {
 
     // serial setup for debugging
     Serial.begin(9600);
+
+    // External interrupt for D3
+    attachInterrupt(digitalPinToInterrupt(ECHO1_PIN), echo1ISR, CHANGE);
+
+    // Pin-change interrupts for D13 and A1
+    lastPortBState = PINB;
+    lastPortCState = PINC;
+
+    PCICR |= _BV(PCIE0);   // enable PCINT for port B
+    PCMSK0 |= _BV(PCINT5); // D13
+
+    PCICR |= _BV(PCIE1);   // enable PCINT for port C
+    PCMSK1 |= _BV(PCINT9); // A1
 }
 
 void receiveEvent(int numBytes) {
@@ -88,7 +165,8 @@ void receiveEvent(int numBytes) {
               setMotors(ldir, lspeed, rdir, rspeed);
           }
           break;
-        }
+      }
+
       case 0x03: { // ultrasonic
           prepareUltrasonicResponse();
           break;
@@ -128,30 +206,63 @@ void setMotor(bool isLeft, uint8_t dir, uint8_t speed) {
 }
 
 // Ultrasonic helper functions
-uint16_t readUltrasonicCM() {
-    digitalWrite(trigPin, LOW);
+uint16_t pulseToCM(uint32_t duration) {
+    if (duration == 0) return 999;
+    return (uint16_t)(duration / 58UL);
+}
+
+void triggerAndReadAllUltrasonics() {
+    noInterrupts();
+    for (uint8_t i = 0; i < 3; i++) {
+        echoRiseMicros[i] = 0;
+        echoPulseMicros[i] = 0;
+        echoSeenHigh[i] = false;
+        echoDone[i] = false;
+    }
+    interrupts();
+
+    // shared trigger pulse
+    digitalWrite(TRIG_PIN, LOW);
     delayMicroseconds(2);
-
-    digitalWrite(trigPin, HIGH);
+    digitalWrite(TRIG_PIN, HIGH);
     delayMicroseconds(10);
-    digitalWrite(trigPin, LOW);
+    digitalWrite(TRIG_PIN, LOW);
 
-    unsigned long duration = pulseIn(echoPin, HIGH, 30000); // timeout ~30 ms
-
-    if (duration == 0) {
-        return 999;  // no echo / out of range
+    // wait up to 30 ms for echoes
+    unsigned long startWait = micros();
+    while ((micros() - startWait) < 30000UL) {
+        if (echoDone[0] && echoDone[1] && echoDone[2]) {
+            break;
+        }
     }
 
-    uint16_t cm = (duration / 2) / 29.1;
-    return cm;
+    noInterrupts();
+    uint32_t d0 = echoPulseMicros[0];
+    uint32_t d1 = echoPulseMicros[1];
+    uint32_t d2 = echoPulseMicros[2];
+    interrupts();
+
+    cachedDistanceCM[0] = pulseToCM(d0);
+    cachedDistanceCM[1] = pulseToCM(d1);
+    cachedDistanceCM[2] = pulseToCM(d2);
 }
+
 void updateUltrasonic() {
-    cachedDistanceCM = readUltrasonicCM();
+    triggerAndReadAllUltrasonics();
 }
+
 void prepareUltrasonicResponse() {
-    responseBuffer[0] = highByte(cachedDistanceCM);
-    responseBuffer[1] = lowByte(cachedDistanceCM);
-    responseLength = 2;
+    // 6 bytes total: [S0_H, S0_L, S1_H, S1_L, S2_H, S2_L]
+    responseBuffer[0] = highByte(cachedDistanceCM[0]);
+    responseBuffer[1] = lowByte(cachedDistanceCM[0]);
+
+    responseBuffer[2] = highByte(cachedDistanceCM[1]);
+    responseBuffer[3] = lowByte(cachedDistanceCM[1]);
+
+    responseBuffer[4] = highByte(cachedDistanceCM[2]);
+    responseBuffer[5] = lowByte(cachedDistanceCM[2]);
+
+    responseLength = 6;
 }
 
 void requestEvent() {
