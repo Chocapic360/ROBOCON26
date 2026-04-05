@@ -5,40 +5,32 @@ BUS_NUM = 1
 ARDUINO_ADDR = 0x08
 
 class RobotI2C:
-    CMD_SERVO = 0x01
     CMD_MOTORS = 0x02
     CMD_ULTRASONIC = 0x03
     CMD_LINE = 0x04
     CMD_LED = 0x05
     CMD_STOP = 0x06
 
-    ULTRASONIC_SERVO_ID = 0
-
-    def __init__(self, bus_num=BUS_NUM, addr=ARDUINO_ADDR):
+    def __init__(self, bus_num=BUS_NUM, addr=ARDUINO_ADDR, ultrasonic_cache_s=0.05):
         self.bus_num = bus_num
         self.addr = addr
         self.bus = SMBus(bus_num)
 
+        # Cache latest ultrasonic reading for a short time
+        self.ultrasonic_cache_s = ultrasonic_cache_s
+        self._ultrasonic_cache = {
+            "left": 999,
+            "center": 999,
+            "right": 999,
+        }
+        self._ultrasonic_cache_time = 0.0
+
     def close(self):
         self.bus.close()
 
-    def set_servo(self, servo_id, angle):
-        angle = max(0, min(180, angle))
-        self.bus.write_i2c_block_data(self.addr, self.CMD_SERVO, [servo_id, angle])
-        time.sleep(0.05)  # give Arduino time to move servo
-
-    def set_ultrasonic_angle(self, angle):
-        self.set_servo(self.ULTRASONIC_SERVO_ID, angle)
-
-    def center_ultrasonic(self):
-        self.set_ultrasonic_angle(90)
-
-    def look_left(self):
-        self.set_ultrasonic_angle(180)
-
-    def look_right(self):
-        self.set_ultrasonic_angle(0)
-
+    # -----------------------------
+    # Motors
+    # -----------------------------
     def set_motors(self, left_speed, right_speed):
         def encode(speed):
             speed = max(-255, min(255, speed))
@@ -58,23 +50,72 @@ class RobotI2C:
     def stop(self):
         self.bus.write_byte(self.addr, self.CMD_STOP)
 
-    def read_ultrasonic_cm(self):
-        self.bus.write_byte(self.addr, self.CMD_ULTRASONIC)
-        time.sleep(0.05)  # give Arduino time to measure
-        data = self.bus.read_i2c_block_data(self.addr, 0, 2)
-        distance_cm = (data[0] << 8) | data[1] # IDK what this does yet
-        return distance_cm
+    # -----------------------------
+    # Ultrasonic (3 sensors)
+    # -----------------------------
+    def _read_u16_be(self, msb, lsb):
+        return (msb << 8) | lsb
 
-    def read_line_digital(self): # this is unlikely to work
-        self.bus.write_byte(self.addr, self.CMD_LINE)
-        time.sleep(0.01)
-        data = self.bus.read_i2c_block_data(self.addr, 0, 3)
+    def _read_ultrasonic_raw(self):
+        """
+        Perform one actual I2C ultrasonic read.
+
+        Expected Arduino response (6 bytes):
+        [left_hi, left_lo, center_hi, center_lo, right_hi, right_lo]
+        """
+        self.bus.write_byte(self.addr, self.CMD_ULTRASONIC)
+        # Small delay so Arduino can prepare the response
+        time.sleep(0.005)
+
+        data = self.bus.read_i2c_block_data(self.addr, 0, 6)
+
+        left = self._read_u16_be(data[0], data[1])
+        center = self._read_u16_be(data[2], data[3])
+        right = self._read_u16_be(data[4], data[5])
+
         return {
-            "left": data[0],
-            "center": data[1],
-            "right": data[2]
+            "left": left,
+            "center": center,
+            "right": right,
         }
 
+    def read_ultrasonic_cm(self, force=False):
+        """
+        Return cached distances unless cache is stale or force=True.
+        """
+        now = time.monotonic()
+
+        if (
+            force
+            or (now - self._ultrasonic_cache_time) > self.ultrasonic_cache_s
+        ):
+            self._ultrasonic_cache = self._read_ultrasonic_raw()
+            self._ultrasonic_cache_time = now
+
+        return dict(self._ultrasonic_cache)
+
+    def refresh_distances(self):
+        """
+        Force one fresh read and return all three distances.
+        """
+        return self.read_ultrasonic_cm(force=True)
+
+    def look_left(self):
+        return self.read_ultrasonic_cm()["left"]
+
+    def look_center(self):
+        return self.read_ultrasonic_cm()["center"]
+
+    def look_right(self):
+        return self.read_ultrasonic_cm()["right"]
+
+    def scan_distances(self):
+        return self.read_ultrasonic_cm()
+
+
+    # -----------------------------
+    # LED
+    # -----------------------------
     def led_clear(self):
         self.bus.write_i2c_block_data(self.addr, self.CMD_LED, [0])
 
