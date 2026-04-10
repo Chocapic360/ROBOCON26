@@ -332,7 +332,7 @@ class BLEWorker:
 
         props = {p.lower() for p in self.rx_char.properties}
         use_response = False
-        if "write-without-response" not in props and "write" in props:
+        if "write" in props:
             use_response = True
 
         await self.client.write_gatt_char(
