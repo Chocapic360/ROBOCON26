@@ -4,7 +4,7 @@ import json
 import sys
 import time
 
-PI_IP = "192.168.4.1"
+PI_IP = "192.168.1.212"
 PI_PORT = 5000
 
 SCREEN_W = 1000
